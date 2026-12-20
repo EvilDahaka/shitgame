@@ -1,260 +1,237 @@
 extends Node3D
 
-const MOVE_SPEED := 7.0
-const ATTACK_RANGE := 3.0
-var hp := 100
-var mana := 60
+const KNIGHT = preload("res://assets/characters/knight.glb")
+const SKELETON = preload("res://assets/characters/skeleton.glb")
+const SLIME = preload("res://assets/characters/slime.glb")
+
+var hero: Node3D
+var hero_anim: AnimationPlayer
+var enemies: Array[Node3D] = []
+var hp := 100.0
+var mana := 70.0
 var gold := 0
 var xp := 0
-var player: CharacterBody3D
-var enemies: Array[CharacterBody3D] = []
-var hud: CanvasLayer
-var status_label: Label
-var message_label: Label
-var attack_cooldown := 0.0
+var attack_cd := 0.0
+var ui: CanvasLayer
+var status: Label
+var camera: Camera3D
 
 func _ready() -> void:
-    _make_world()
-    _make_player()
-    _make_enemies()
-    _make_hud()
-    _update_hud()
+    _build_world()
+    _spawn_hero()
+    _spawn_enemy(SKELETON, Vector3(3,0,1))
+    _spawn_enemy(SLIME, Vector3(-3,0,-2))
+    _spawn_enemy(SKELETON, Vector3(5,0,-5))
+    _build_camera()
+    _build_hud()
+    Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
-func _process(delta: float) -> void:
-    attack_cooldown = maxf(0.0, attack_cooldown - delta)
-    _update_camera()
-
-func _physics_process(_delta: float) -> void:
-    if not is_instance_valid(player):
-        return
-    var input := Vector2(
-        Input.get_action_strength("move_right") - Input.get_action_strength("move_left"),
-        Input.get_action_strength("move_back") - Input.get_action_strength("move_forward")
-    )
-    var direction := Vector3(input.x, 0, input.y).normalized()
-    player.velocity.x = direction.x * MOVE_SPEED
-    player.velocity.z = direction.z * MOVE_SPEED
-    player.velocity.y -= 24.0 * get_physics_process_delta_time()
-    if player.is_on_floor():
-        player.velocity.y = 0
-    player.move_and_slide()
-    if direction.length() > 0.1:
-        player.look_at(player.global_position + direction, Vector3.UP)
-
-func _unhandled_input(event: InputEvent) -> void:
-    if event.is_action_pressed("attack"):
-        _melee_attack()
-    elif event.is_action_pressed("spell"):
-        _cast_spell()
-    elif event.is_action_pressed("heal"):
-        if hp < 100:
-            hp = mini(100, hp + 30)
-            _show_message("Випито зілля здоров'я")
-            _update_hud()
-
-func _make_world() -> void:
+func _build_world() -> void:
     var env := WorldEnvironment.new()
-    var environment := Environment.new()
-    environment.background_mode = Environment.BG_COLOR
-    environment.background_color = Color("172235")
-    environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-    environment.ambient_light_color = Color("b9c9e8")
-    environment.ambient_light_energy = 0.75
-    env.environment = environment
+    var we := Environment.new()
+    we.background_mode = Environment.BG_SKY
+    we.sky = Sky.new()
+    we.sky.sky_material = ProceduralSkyMaterial.new()
+    we.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+    we.ambient_light_color = Color(0.72, 0.79, 0.88)
+    we.ambient_light_energy = 0.8
+    we.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+    env.environment = we
     add_child(env)
     var sun := DirectionalLight3D.new()
-    sun.rotation_degrees = Vector3(-55, -35, 0)
-    sun.light_energy = 1.5
+    sun.rotation_degrees = Vector3(-48,-35,0)
+    sun.light_energy = 1.4
+    sun.shadow_enabled = true
     add_child(sun)
-    var floor_body := StaticBody3D.new()
-    var floor_mesh := MeshInstance3D.new()
+    var ground := MeshInstance3D.new()
     var plane := PlaneMesh.new()
-    plane.size = Vector2(100, 100)
-    floor_mesh.mesh = plane
+    plane.size = Vector2(42,42)
+    ground.mesh = plane
     var mat := StandardMaterial3D.new()
-    mat.albedo_color = Color("42634b")
+    mat.albedo_color = Color(0.24,0.43,0.22)
     mat.roughness = 1.0
-    floor_mesh.material_override = mat
-    floor_body.add_child(floor_mesh)
-    var collision := CollisionShape3D.new()
-    var shape := BoxShape3D.new()
-    shape.size = Vector3(100, 0.3, 100)
-    collision.shape = shape
-    collision.position.y = -0.15
-    floor_body.add_child(collision)
-    add_child(floor_body)
-    for i in range(24):
-        var tree := MeshInstance3D.new()
-        var trunk := CylinderMesh.new()
-        trunk.top_radius = 0.18
-        trunk.bottom_radius = 0.28
-        trunk.height = 1.6
-        tree.mesh = trunk
-        tree.position = Vector3(randf_range(-18,18), 0.8, randf_range(-18,18))
-        var tm := StandardMaterial3D.new()
-        tm.albedo_color = Color("694b35")
-        tree.material_override = tm
-        add_child(tree)
-        var crown := MeshInstance3D.new()
-        var cm := SphereMesh.new()
-        cm.radius = 1.0
-        cm.height = 1.8
-        crown.mesh = cm
-        crown.position = tree.position + Vector3(0,1.2,0)
-        var green := StandardMaterial3D.new()
-        green.albedo_color = Color("397b50")
-        crown.material_override = green
-        add_child(crown)
+    ground.material_override = mat
+    add_child(ground)
+    var rng := RandomNumberGenerator.new()
+    rng.randomize()
+    for i in range(38):
+        var x := rng.randf_range(-19,19)
+        var z := rng.randf_range(-19,19)
+        if Vector2(x,z).length() < 5.5:
+            continue
+        var tree_scene := load("res://assets/environment/FBX/CommonTree_1.fbx") if i % 3 != 0 else load("res://assets/environment/FBX/Pine_1.fbx")
+        if tree_scene:
+            var tree := tree_scene.instantiate()
+            tree.position = Vector3(x,0,z)
+            tree.scale = Vector3.ONE * rng.randf_range(0.8,1.35)
+            add_child(tree)
+    for i in range(28):
+        var x := rng.randf_range(-16,16)
+        var z := rng.randf_range(-16,16)
+        if Vector2(x,z).length() < 4.0:
+            continue
+        var bush_scene := load("res://assets/environment/FBX/Bush_Common.fbx")
+        if bush_scene:
+            var bush := bush_scene.instantiate()
+            bush.position = Vector3(x,0,z)
+            bush.scale = Vector3.ONE * rng.randf_range(0.7,1.3)
+            add_child(bush)
 
-func _make_player() -> void:
-    player = CharacterBody3D.new()
-    player.name = "Hero"
-    player.position = Vector3(0, 1, 0)
-    var body := MeshInstance3D.new()
-    var mesh := CapsuleMesh.new()
-    mesh.radius = 0.48
-    mesh.height = 1.8
-    body.mesh = mesh
-    var material := StandardMaterial3D.new()
-    material.albedo_color = Color("e6b34f")
-    body.material_override = material
-    player.add_child(body)
-    var collision := CollisionShape3D.new()
-    var capsule := CapsuleShape3D.new()
-    capsule.radius = 0.48
-    capsule.height = 1.8
-    collision.shape = capsule
-    player.add_child(collision)
-    add_child(player)
-    var camera := Camera3D.new()
-    camera.name = "Camera3D"
-    camera.position = Vector3(0, 13, 11)
-    camera.rotation_degrees = Vector3(-48, 0, 0)
+func _spawn_hero() -> void:
+    hero = KNIGHT.instantiate()
+    hero.position = Vector3.ZERO
+    add_child(hero)
+    hero_anim = _find_animation_player(hero)
+    _play_anim(hero_anim, "knight_idle_loop")
+
+func _spawn_enemy(scene: PackedScene, pos: Vector3) -> void:
+    var enemy := scene.instantiate() as Node3D
+    enemy.position = pos
+    enemy.set_meta("hp", 45.0)
+    enemy.set_meta("attack_timer", 0.0)
+    add_child(enemy)
+    enemies.append(enemy)
+
+func _find_animation_player(n: Node) -> AnimationPlayer:
+    if n is AnimationPlayer:
+        return n
+    for c in n.get_children():
+        var found := _find_animation_player(c)
+        if found:
+            return found
+    return null
+
+func _play_anim(player: AnimationPlayer, anim: String) -> void:
+    if player and player.has_animation(anim) and player.current_animation != anim:
+        player.play(anim)
+
+func _build_camera() -> void:
+    camera = Camera3D.new()
+    camera.position = Vector3(0,13,11)
+    camera.rotation_degrees = Vector3(-48,0,0)
     camera.current = true
-    player.add_child(camera)
+    camera.fov = 48
+    add_child(camera)
 
-func _make_enemies() -> void:
-    for i in range(7):
-        var enemy := CharacterBody3D.new()
-        enemy.name = "Mossling_%d" % i
-        enemy.position = Vector3(randf_range(-10,10), 0.75, randf_range(-10,10))
-        var visual := MeshInstance3D.new()
-        var sphere := SphereMesh.new()
-        sphere.radius = 0.65
-        sphere.height = 1.3
-        visual.mesh = sphere
-        var material := StandardMaterial3D.new()
-        material.albedo_color = Color("79b65b")
-        visual.material_override = material
-        enemy.add_child(visual)
-        var collision := CollisionShape3D.new()
-        var shape := SphereShape3D.new()
-        shape.radius = 0.65
-        collision.shape = shape
-        enemy.add_child(collision)
-        add_child(enemy)
-        enemies.append(enemy)
-
-func _update_camera() -> void:
-    if is_instance_valid(player):
-        var camera := player.get_node_or_null("Camera3D") as Camera3D
-        if camera:
-            camera.global_position = player.global_position + Vector3(0, 13, 11)
-            camera.look_at(player.global_position, Vector3.UP)
-
-func _melee_attack() -> void:
-    if attack_cooldown > 0:
+func _process(delta: float) -> void:
+    if not is_instance_valid(hero):
         return
-    attack_cooldown = 0.45
-    for enemy in enemies:
-        if is_instance_valid(enemy) and player.global_position.distance_to(enemy.global_position) <= ATTACK_RANGE:
-            _defeat_enemy(enemy)
-            _show_message("Удар! +10 досвіду")
-            return
-    _show_message("Немає ворога поруч")
+    attack_cd = maxf(0.0, attack_cd - delta)
+    _move_hero(delta)
+    _update_enemies(delta)
+    camera.position = hero.position + Vector3(0,13,11)
+    camera.look_at(hero.position + Vector3(0,0.7,0), Vector3.UP)
+    status.text = "HP  %d / 100     MANA  %d / 70     GOLD  %d     XP  %d" % [int(hp),int(mana),gold,xp]
 
-func _cast_spell() -> void:
-    if mana < 15:
-        _show_message("Недостатньо мани")
-        return
-    mana -= 15
-    var target: CharacterBody3D
-    var best := 6.0
+func _move_hero(delta: float) -> void:
+    var dir := Vector3.ZERO
+    if Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP): dir.z -= 1
+    if Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN): dir.z += 1
+    if Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT): dir.x -= 1
+    if Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT): dir.x += 1
+    if dir.length() > 0.1:
+        dir = dir.normalized()
+        hero.position += dir * 5.2 * delta
+        hero.rotation.y = atan2(dir.x,dir.z)
+        _play_anim(hero_anim,"knight_run_loop")
+    else:
+        _play_anim(hero_anim,"knight_idle_loop")
+    hero.position.x = clampf(hero.position.x,-19,19)
+    hero.position.z = clampf(hero.position.z,-19,19)
+
+func _unhandled_input(event: InputEvent) -> void:
+    if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+        _attack()
+    if event is InputEventKey and event.pressed and event.keycode == KEY_SPACE:
+        _attack()
+    if event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
+        get_tree().quit()
+
+func _attack() -> void:
+    if attack_cd > 0: return
+    attack_cd = 0.55
+    _play_anim(hero_anim,"knight_attack_loop")
+    var target: Node3D
+    var best := 3.5
     for enemy in enemies:
         if is_instance_valid(enemy):
-            var distance := player.global_position.distance_to(enemy.global_position)
-            if distance < best:
-                best = distance
+            var d := hero.global_position.distance_to(enemy.global_position)
+            if d < best:
+                best = d
                 target = enemy
     if target:
-        _defeat_enemy(target)
-        _show_message("Таємна блискавка! +10 досвіду")
-    else:
-        _show_message("Закляття випущено")
-    _update_hud()
+        var left := float(target.get_meta("hp")) - 25.0
+        target.set_meta("hp",left)
+        var anim := _find_animation_player(target)
+        _play_anim(anim,"skeleton_warrior_hit" if target.scene_file_path.contains("skeleton") else "slime_hit")
+        if left <= 0:
+            _play_anim(anim,"skeleton_warrior_death" if target.scene_file_path.contains("skeleton") else "slime_death")
+            target.queue_free()
+            gold += 5
+            xp += 20
 
-func _defeat_enemy(enemy: CharacterBody3D) -> void:
-    enemies.erase(enemy)
-    enemy.queue_free()
-    xp += 10
-    gold += randi_range(2, 8)
-    _update_hud()
+func _update_enemies(delta: float) -> void:
+    for enemy in enemies:
+        if not is_instance_valid(enemy): continue
+        var to_hero := hero.global_position - enemy.global_position
+        var dist := to_hero.length()
+        var anim := _find_animation_player(enemy)
+        if dist > 1.8:
+            var dir := to_hero.normalized()
+            enemy.position += dir * 1.35 * delta
+            enemy.rotation.y = atan2(dir.x,dir.z)
+            _play_anim(anim,"skeleton_warrior_run_loop" if enemy.scene_file_path.contains("skeleton") else "slime_run_loop")
+        elif dist < 1.8:
+            var t := float(enemy.get_meta("attack_timer")) - delta
+            if t <= 0:
+                hp = maxf(0, hp - 7)
+                t = 1.7
+            enemy.set_meta("attack_timer",t)
+            _play_anim(anim,"skeleton_warrior_attack" if enemy.scene_file_path.contains("skeleton") else "slime_attack")
 
-func _make_hud() -> void:
-    hud = CanvasLayer.new()
-    add_child(hud)
-    var panel := PanelContainer.new()
-    panel.position = Vector2(18, 18)
-    panel.custom_minimum_size = Vector2(330, 112)
-    hud.add_child(panel)
-    var style := StyleBoxFlat.new()
-    style.bg_color = Color(0.055, 0.065, 0.09, 0.92)
-    style.border_color = Color("c89a45")
-    style.set_border_width_all(3)
-    style.set_corner_radius_all(8)
-    panel.add_theme_stylebox_override("panel", style)
-    var column := VBoxContainer.new()
-    column.add_theme_constant_override("separation", 7)
-    panel.add_child(column)
+func _build_hud() -> void:
+    ui = CanvasLayer.new()
+    add_child(ui)
+    var top := Panel.new()
+    top.position = Vector2(330,18)
+    top.size = Vector2(940,58)
+    top.add_theme_stylebox_override("panel",_panel_style(Color(0.055,0.035,0.025,0.94)))
+    ui.add_child(top)
+    status = Label.new()
+    status.position = Vector2(24,17)
+    status.add_theme_font_size_override("font_size",22)
+    status.add_theme_color_override("font_color",Color(1.0,0.82,0.43))
+    top.add_child(status)
+    var bottom := Panel.new()
+    bottom.position = Vector2(300,780)
+    bottom.size = Vector2(1000,100)
+    bottom.add_theme_stylebox_override("panel",_panel_style(Color(0.055,0.035,0.025,0.96)))
+    ui.add_child(bottom)
+    var actions := Label.new()
+    actions.text = "  [LMB] SWORD STRIKE     [SPACE] ATTACK     [W A S D] MOVE     [ESC] EXIT"
+    actions.position = Vector2(28,34)
+    actions.add_theme_font_size_override("font_size",21)
+    actions.add_theme_color_override("font_color",Color(0.95,0.78,0.48))
+    bottom.add_child(actions)
     var title := Label.new()
     title.text = "LEGENDS OF THE FALLEN KINGDOM"
-    title.add_theme_color_override("font_color", Color("f1c66c"))
-    title.add_theme_font_size_override("font_size", 17)
-    column.add_child(title)
-    status_label = Label.new()
-    status_label.add_theme_color_override("font_color", Color("eeeeee"))
-    column.add_child(status_label)
-    var help := Label.new()
-    help.text = "WASD — рух   ЛКМ / Space — удар   Q — магія   H — зілля"
-    help.add_theme_font_size_override("font_size", 12)
-    help.add_theme_color_override("font_color", Color("c8d0dc"))
-    column.add_child(help)
-    message_label = Label.new()
-    message_label.position = Vector2(18, 145)
-    message_label.add_theme_color_override("font_color", Color("ffe08a"))
-    hud.add_child(message_label)
-    _bind_keys()
+    title.position = Vector2(30,24)
+    title.add_theme_font_size_override("font_size",25)
+    title.add_theme_color_override("font_color",Color(1.0,0.78,0.36))
+    ui.add_child(title)
+    var hint := Label.new()
+    hint.text = "THE WHISPERING WOODS  •  FIRST EXPEDITION"
+    hint.position = Vector2(32,58)
+    hint.add_theme_font_size_override("font_size",15)
+    hint.add_theme_color_override("font_color",Color(0.83,0.86,0.72))
+    ui.add_child(hint)
 
-func _bind_keys() -> void:
-    _add_key("move_forward", KEY_W)
-    _add_key("move_back", KEY_S)
-    _add_key("move_left", KEY_A)
-    _add_key("move_right", KEY_D)
-    _add_key("attack", KEY_SPACE)
-    _add_key("spell", KEY_Q)
-    _add_key("heal", KEY_H)
-
-func _add_key(action: String, key: Key) -> void:
-    if not InputMap.has_action(action):
-        InputMap.add_action(action)
-    var event := InputEventKey.new()
-    event.physical_keycode = key
-    InputMap.action_add_event(action, event)
-
-func _update_hud() -> void:
-    if is_instance_valid(status_label):
-        status_label.text = "Здоров'я: %d/100    Мана: %d/60\nЗолото: %d    Досвід: %d    Ворогів: %d" % [hp, mana, gold, xp, enemies.size()]
-
-func _show_message(value: String) -> void:
-    if is_instance_valid(message_label):
-        message_label.text = value
+func _panel_style(color: Color) -> StyleBoxFlat:
+    var s := StyleBoxFlat.new()
+    s.bg_color = color
+    s.border_color = Color(0.65,0.40,0.13)
+    s.set_border_width_all(3)
+    s.set_corner_radius_all(12)
+    s.shadow_color = Color(0,0,0,0.55)
+    s.shadow_size = 8
+    return s

@@ -1,17 +1,14 @@
 # Legends of the Fallen Kingdom
 
-A small playable 3D isometric action-RPG foundation made with Godot 4.4.1.
+Godot 4.4.1 isometric real-time action RPG vertical-slice foundation.
 
 ## Controls
-- WASD — move
-- Space — melee attack
-- Q — arcane spell
-- H — healing potion
+- WASD / Arrow keys: move
+- Left mouse button or Space: melee attack
+- Escape: quit
 
-## Run locally
-Open this folder in Godot 4.4.1 and press F6/F5. The Windows export preset is named `Windows Desktop`.
+## Assets
+Character and monster GLB models are from the uploaded Stylized Animated Free Sampler package. Environment FBX assets and textures are from the uploaded Stylized Nature MegaKit package. Preserve the original license files distributed with those asset packs.
 
-## Windows build
-The GitHub Actions workflow in `.github/workflows/build-windows.yml` exports the project and uploads a ZIP artifact containing the EXE and PCK files.
-
-This is an early playable foundation, not a finished campaign or a 50-hour RPG.
+## Build
+Open with Godot 4.4.1 or run the GitHub Actions workflow `Build Windows EXE`.
