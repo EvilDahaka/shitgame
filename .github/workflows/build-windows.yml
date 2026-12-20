@@ -12,27 +12,35 @@ permissions:
 
 jobs:
   export:
-    name: Export Godot game for Windows
+    name: Build Legends of the Fallen Kingdom
     runs-on: windows-latest
 
     steps:
-      - name: Download repository
+      - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Check Godot project
+      - name: Find Godot project
         shell: pwsh
         run: |
-          if (!(Test-Path "project.godot")) {
-            throw "ERROR: project.godot was not found in the repository root."
+          Write-Host "Searching for project.godot..."
+
+          $project = Get-ChildItem `
+            -Path "$env:GITHUB_WORKSPACE" `
+            -Filter "project.godot" `
+            -File `
+            -Recurse |
+            Select-Object -First 1
+
+          if (!$project) {
+            throw "project.godot was not found anywhere in the repository."
           }
 
-          if (!(Test-Path "export_presets.cfg")) {
-            throw "ERROR: export_presets.cfg was not found."
-          }
+          $projectDir = $project.Directory.FullName
 
-          Write-Host "Godot project files found."
+          Write-Host "Godot project found: $projectDir"
+          "GODOT_PROJECT_DIR=$projectDir" >> $env:GITHUB_ENV
 
-      - name: Download Godot 4.4.1
+      - name: Download Godot
         shell: pwsh
         run: |
           Invoke-WebRequest `
@@ -41,14 +49,16 @@ jobs:
 
           Expand-Archive godot.zip -DestinationPath godot -Force
 
-          $exe = Get-ChildItem "godot" -Filter "Godot_v4.4.1-stable_win64.exe" -Recurse |
+          $godotExe = Get-ChildItem "godot" `
+            -Filter "Godot_v4.4.1-stable_win64.exe" `
+            -Recurse |
             Select-Object -First 1
 
-          if (!$exe) {
-            throw "Godot executable was not downloaded."
+          if (!$godotExe) {
+            throw "Godot executable not found."
           }
 
-          Rename-Item $exe.FullName "godot.exe"
+          Rename-Item $godotExe.FullName "godot.exe"
 
       - name: Download export templates
         shell: pwsh
@@ -57,20 +67,25 @@ jobs:
             "https://github.com/godotengine/godot/releases/download/4.4.1-stable/Godot_v4.4.1-stable_export_templates.tpz" `
             -OutFile templates.tpz
 
-          New-Item -ItemType Directory -Force `
-            "$env:APPDATA\Godot\export_templates\4.4.1.stable" | Out-Null
-
           Expand-Archive templates.tpz -DestinationPath templates -Force
+
+          $templateDir = "$env:APPDATA\Godot\export_templates\4.4.1.stable"
+
+          New-Item -ItemType Directory -Force $templateDir | Out-Null
 
           Copy-Item `
             "templates\templates\*" `
-            "$env:APPDATA\Godot\export_templates\4.4.1.stable" `
+            $templateDir `
             -Recurse -Force
 
       - name: Import Godot project
         shell: pwsh
         run: |
-          .\godot\godot.exe --headless --editor --path "$env:GITHUB_WORKSPACE" --quit
+          .\godot\godot.exe `
+            --headless `
+            --editor `
+            --path "$env:GODOT_PROJECT_DIR" `
+            --quit
 
           if ($LASTEXITCODE -ne 0) {
             throw "Godot project import failed."
@@ -79,45 +94,45 @@ jobs:
       - name: Prepare build directory
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force "build" | Out-Null
+          New-Item `
+            -ItemType Directory `
+            -Force `
+            "$env:GITHUB_WORKSPACE\build" | Out-Null
 
-      - name: Export Windows EXE
+      - name: Export Windows game
         shell: pwsh
         run: |
-          .\godot\godot.exe --headless `
-            --path "$env:GITHUB_WORKSPACE" `
-            --export-release "Windows Desktop" `
-            "build/LegendsOfTheFallenKingdom.exe"
+          .\godot\godot.exe `
+            --headless `
+            --path "$env:GODOT_PROJECT_DIR" `
+            --export-release `
+            "Windows Desktop" `
+            "$env:GITHUB_WORKSPACE\build\LegendsOfTheFallenKingdom.exe"
 
           if ($LASTEXITCODE -ne 0) {
             throw "Godot Windows export failed."
           }
 
-      - name: Verify exported files
+      - name: Verify build
         shell: pwsh
         run: |
-          Write-Host "Build directory contents:"
-          Get-ChildItem "build" -Recurse
+          Write-Host "Build contents:"
+          Get-ChildItem "$env:GITHUB_WORKSPACE\build" -Recurse
 
-          $exe = "build/LegendsOfTheFallenKingdom.exe"
-          $pck = "build/LegendsOfTheFallenKingdom.pck"
-
-          if (!(Test-Path $exe)) {
+          if (!(Test-Path "$env:GITHUB_WORKSPACE\build\LegendsOfTheFallenKingdom.exe")) {
             throw "EXE file was not created."
           }
 
-          if (!(Test-Path $pck)) {
-            throw "PCK game data file was not created."
+          if (!(Test-Path "$env:GITHUB_WORKSPACE\build\LegendsOfTheFallenKingdom.pck")) {
+            throw "PCK file was not created."
           }
 
-          Write-Host "Windows build successfully exported."
-
-      - name: Package Windows build
+      - name: Create ZIP archive
         shell: pwsh
         run: |
           Compress-Archive `
-            -Path "build/*" `
-            -DestinationPath "LegendsOfTheFallenKingdom-Demo-Windows.zip" `
+            -Path "$env:GITHUB_WORKSPACE\build\*" `
+            -DestinationPath "$env:GITHUB_WORKSPACE\LegendsOfTheFallenKingdom-Demo-Windows.zip" `
             -Force
 
       - name: Upload Windows build
@@ -125,4 +140,5 @@ jobs:
         with:
           name: LegendsOfTheFallenKingdom-Demo-Windows
           path: LegendsOfTheFallenKingdom-Demo-Windows.zip
+          if-no-files-found: error
           retention-days: 30
