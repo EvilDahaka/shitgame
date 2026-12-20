@@ -61,7 +61,7 @@ func _build_world() -> void:
             continue
         var tree_scene := load("res://assets/environment/FBX/CommonTree_1.fbx") if i % 3 != 0 else load("res://assets/environment/FBX/Pine_1.fbx")
         if tree_scene:
-            var tree := tree_scene.instantiate()
+            var tree: Node3D = tree_scene.instantiate() as Node3D
             tree.position = Vector3(x,0,z)
             tree.scale = Vector3.ONE * rng.randf_range(0.8,1.35)
             add_child(tree)
@@ -72,7 +72,7 @@ func _build_world() -> void:
             continue
         var bush_scene := load("res://assets/environment/FBX/Bush_Common.fbx")
         if bush_scene:
-            var bush := bush_scene.instantiate()
+            var bush: Node3D = bush_scene.instantiate() as Node3D
             bush.position = Vector3(x,0,z)
             bush.scale = Vector3.ONE * rng.randf_range(0.7,1.3)
             add_child(bush)
