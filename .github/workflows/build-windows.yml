@@ -1,0 +1,41 @@
+name: Build Windows EXE
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  export:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download Godot
+        shell: pwsh
+        run: |
+          Invoke-WebRequest "https://github.com/godotengine/godot/releases/download/4.4.1-stable/Godot_v4.4.1-stable_win64.exe.zip" -OutFile godot.zip
+          Expand-Archive godot.zip -DestinationPath godot
+          $exe = Get-ChildItem godot -Filter Godot_v4.4.1-stable_win64.exe | Select-Object -First 1
+          Rename-Item $exe.FullName "godot.exe"
+      - name: Download export templates
+        shell: pwsh
+        run: |
+          Invoke-WebRequest "https://github.com/godotengine/godot/releases/download/4.4.1-stable/Godot_v4.4.1-stable_export_templates.tpz" -OutFile templates.tpz
+          New-Item -ItemType Directory -Force "$env:APPDATA\Godot\export_templates\4.4.1.stable" | Out-Null
+          Expand-Archive templates.tpz -DestinationPath templates
+          Copy-Item "templates\templates\*" "$env:APPDATA\Godot\export_templates\4.4.1.stable" -Recurse -Force
+      - name: Import project
+        shell: pwsh
+        run: .\godot\godot.exe --headless --editor --path . --quit
+      - name: Export Windows build
+        shell: pwsh
+        run: |
+          .\godot\godot.exe --headless --path . --export-release "Windows Desktop" "build/LegendsOfTheFallenKingdom.exe"
+      - name: Package
+        shell: pwsh
+        run: Compress-Archive -Path build/* -DestinationPath LegendsOfTheFallenKingdom-Demo-Windows.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LegendsOfTheFallenKingdom-Demo-Windows
+          path: LegendsOfTheFallenKingdom-Demo-Windows.zip
+          retention-days: 30
