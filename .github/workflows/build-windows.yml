@@ -1,40 +1,127 @@
+
 name: Build Windows EXE
 
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches:
+      - main
+
+permissions:
+  contents: read
 
 jobs:
   export:
+    name: Export Godot game for Windows
     runs-on: windows-latest
+
     steps:
-      - uses: actions/checkout@v4
-      - name: Download Godot
+      - name: Download repository
+        uses: actions/checkout@v4
+
+      - name: Check Godot project
         shell: pwsh
         run: |
-          Invoke-WebRequest "https://github.com/godotengine/godot/releases/download/4.4.1-stable/Godot_v4.4.1-stable_win64.exe.zip" -OutFile godot.zip
-          Expand-Archive godot.zip -DestinationPath godot
-          $exe = Get-ChildItem godot -Filter Godot_v4.4.1-stable_win64.exe | Select-Object -First 1
+          if (!(Test-Path "project.godot")) {
+            throw "ERROR: project.godot was not found in the repository root."
+          }
+
+          if (!(Test-Path "export_presets.cfg")) {
+            throw "ERROR: export_presets.cfg was not found."
+          }
+
+          Write-Host "Godot project files found."
+
+      - name: Download Godot 4.4.1
+        shell: pwsh
+        run: |
+          Invoke-WebRequest `
+            "https://github.com/godotengine/godot/releases/download/4.4.1-stable/Godot_v4.4.1-stable_win64.exe.zip" `
+            -OutFile godot.zip
+
+          Expand-Archive godot.zip -DestinationPath godot -Force
+
+          $exe = Get-ChildItem "godot" -Filter "Godot_v4.4.1-stable_win64.exe" -Recurse |
+            Select-Object -First 1
+
+          if (!$exe) {
+            throw "Godot executable was not downloaded."
+          }
+
           Rename-Item $exe.FullName "godot.exe"
+
       - name: Download export templates
         shell: pwsh
         run: |
-          Invoke-WebRequest "https://github.com/godotengine/godot/releases/download/4.4.1-stable/Godot_v4.4.1-stable_export_templates.tpz" -OutFile templates.tpz
-          New-Item -ItemType Directory -Force "$env:APPDATA\Godot\export_templates\4.4.1.stable" | Out-Null
-          Expand-Archive templates.tpz -DestinationPath templates
-          Copy-Item "templates\templates\*" "$env:APPDATA\Godot\export_templates\4.4.1.stable" -Recurse -Force
-      - name: Import project
-        shell: pwsh
-        run: .\godot\godot.exe --headless --editor --path . --quit
-      - name: Export Windows build
+          Invoke-WebRequest `
+            "https://github.com/godotengine/godot/releases/download/4.4.1-stable/Godot_v4.4.1-stable_export_templates.tpz" `
+            -OutFile templates.tpz
+
+          New-Item -ItemType Directory -Force `
+            "$env:APPDATA\Godot\export_templates\4.4.1.stable" | Out-Null
+
+          Expand-Archive templates.tpz -DestinationPath templates -Force
+
+          Copy-Item `
+            "templates\templates\*" `
+            "$env:APPDATA\Godot\export_templates\4.4.1.stable" `
+            -Recurse -Force
+
+      - name: Import Godot project
         shell: pwsh
         run: |
-          .\godot\godot.exe --headless --path . --export-release "Windows Desktop" "build/LegendsOfTheFallenKingdom.exe"
-      - name: Package
+          .\godot\godot.exe --headless --editor --path "$env:GITHUB_WORKSPACE" --quit
+
+          if ($LASTEXITCODE -ne 0) {
+            throw "Godot project import failed."
+          }
+
+      - name: Prepare build directory
         shell: pwsh
-        run: Compress-Archive -Path build/* -DestinationPath LegendsOfTheFallenKingdom-Demo-Windows.zip
-      - uses: actions/upload-artifact@v4
+        run: |
+          New-Item -ItemType Directory -Force "build" | Out-Null
+
+      - name: Export Windows EXE
+        shell: pwsh
+        run: |
+          .\godot\godot.exe --headless `
+            --path "$env:GITHUB_WORKSPACE" `
+            --export-release "Windows Desktop" `
+            "build/LegendsOfTheFallenKingdom.exe"
+
+          if ($LASTEXITCODE -ne 0) {
+            throw "Godot Windows export failed."
+          }
+
+      - name: Verify exported files
+        shell: pwsh
+        run: |
+          Write-Host "Build directory contents:"
+          Get-ChildItem "build" -Recurse
+
+          $exe = "build/LegendsOfTheFallenKingdom.exe"
+          $pck = "build/LegendsOfTheFallenKingdom.pck"
+
+          if (!(Test-Path $exe)) {
+            throw "EXE file was not created."
+          }
+
+          if (!(Test-Path $pck)) {
+            throw "PCK game data file was not created."
+          }
+
+          Write-Host "Windows build successfully exported."
+
+      - name: Package Windows build
+        shell: pwsh
+        run: |
+          Compress-Archive `
+            -Path "build/*" `
+            -DestinationPath "LegendsOfTheFallenKingdom-Demo-Windows.zip" `
+            -Force
+
+      - name: Upload Windows build
+        uses: actions/upload-artifact@v4
         with:
           name: LegendsOfTheFallenKingdom-Demo-Windows
           path: LegendsOfTheFallenKingdom-Demo-Windows.zip
