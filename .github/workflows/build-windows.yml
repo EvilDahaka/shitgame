@@ -22,25 +22,30 @@ jobs:
       - name: Find Godot project
         shell: pwsh
         run: |
-          Write-Host "Searching for project.godot..."
-
-          $project = Get-ChildItem `
-            -Path "$env:GITHUB_WORKSPACE" `
+          $projects = Get-ChildItem `
+            -Path $env:GITHUB_WORKSPACE `
             -Filter "project.godot" `
             -File `
-            -Recurse |
-            Select-Object -First 1
+            -Recurse
 
-          if (!$project) {
-            throw "project.godot was not found anywhere in the repository."
+          if (!$projects) {
+            Write-Host "Repository contents:"
+            Get-ChildItem $env:GITHUB_WORKSPACE -Recurse
+            throw "project.godot was not found."
           }
 
+          $project = $projects | Select-Object -First 1
           $projectDir = $project.Directory.FullName
 
-          Write-Host "Godot project found: $projectDir"
+          Write-Host "Project found: $projectDir"
+
           "GODOT_PROJECT_DIR=$projectDir" >> $env:GITHUB_ENV
 
-      - name: Download Godot
+          if (!(Test-Path "$projectDir/export_presets.cfg")) {
+            throw "export_presets.cfg was not found next to project.godot."
+          }
+
+      - name: Download Godot 4.4.1
         shell: pwsh
         run: |
           Invoke-WebRequest `
@@ -49,16 +54,14 @@ jobs:
 
           Expand-Archive godot.zip -DestinationPath godot -Force
 
-          $godotExe = Get-ChildItem "godot" `
-            -Filter "Godot_v4.4.1-stable_win64.exe" `
-            -Recurse |
+          $exe = Get-ChildItem godot -Filter "Godot_v4.4.1-stable_win64.exe" -Recurse |
             Select-Object -First 1
 
-          if (!$godotExe) {
+          if (!$exe) {
             throw "Godot executable not found."
           }
 
-          Rename-Item $godotExe.FullName "godot.exe"
+          Copy-Item $exe.FullName "godot\godot.exe" -Force
 
       - name: Download export templates
         shell: pwsh
@@ -78,18 +81,44 @@ jobs:
             $templateDir `
             -Recurse -Force
 
+          Write-Host "Export templates installed."
+
       - name: Import Godot project
         shell: pwsh
         run: |
-          .\godot\godot.exe `
+          Write-Host "Project directory: $env:GODOT_PROJECT_DIR"
+
+          Write-Host "Project files:"
+          Get-ChildItem $env:GODOT_PROJECT_DIR -Recurse -File |
+            Select-Object -ExpandProperty FullName
+
+          Write-Host "Starting Godot import..."
+
+          & .\godot\godot.exe `
             --headless `
             --editor `
+            --verbose `
             --path "$env:GODOT_PROJECT_DIR" `
-            --quit
+            --quit 2>&1 | Tee-Object -FilePath godot-import.log
 
-          if ($LASTEXITCODE -ne 0) {
-            throw "Godot project import failed."
+          $code = $LASTEXITCODE
+
+          Write-Host "Godot exit code: $code"
+
+          if ($code -ne 0) {
+            throw "Godot import failed. Check godot-import.log."
           }
+
+      - name: Check export preset
+        shell: pwsh
+        run: |
+          $presetFile = Get-Content "$env:GODOT_PROJECT_DIR\export_presets.cfg" -Raw
+
+          if ($presetFile -notmatch 'name="Windows Desktop"') {
+            throw 'Export preset "Windows Desktop" is missing or has a different name.'
+          }
+
+          Write-Host "Windows Desktop preset found."
 
       - name: Prepare build directory
         shell: pwsh
@@ -99,18 +128,24 @@ jobs:
             -Force `
             "$env:GITHUB_WORKSPACE\build" | Out-Null
 
-      - name: Export Windows game
+      - name: Export Windows EXE
         shell: pwsh
         run: |
-          .\godot\godot.exe `
+          & .\godot\godot.exe `
             --headless `
+            --verbose `
             --path "$env:GODOT_PROJECT_DIR" `
             --export-release `
             "Windows Desktop" `
-            "$env:GITHUB_WORKSPACE\build\LegendsOfTheFallenKingdom.exe"
+            "$env:GITHUB_WORKSPACE\build\LegendsOfTheFallenKingdom.exe" `
+            2>&1 | Tee-Object -FilePath godot-export.log
 
-          if ($LASTEXITCODE -ne 0) {
-            throw "Godot Windows export failed."
+          $code = $LASTEXITCODE
+
+          Write-Host "Export exit code: $code"
+
+          if ($code -ne 0) {
+            throw "Windows export failed. Check godot-export.log."
           }
 
       - name: Verify build
@@ -119,15 +154,20 @@ jobs:
           Write-Host "Build contents:"
           Get-ChildItem "$env:GITHUB_WORKSPACE\build" -Recurse
 
-          if (!(Test-Path "$env:GITHUB_WORKSPACE\build\LegendsOfTheFallenKingdom.exe")) {
+          $exe = "$env:GITHUB_WORKSPACE\build\LegendsOfTheFallenKingdom.exe"
+          $pck = "$env:GITHUB_WORKSPACE\build\LegendsOfTheFallenKingdom.pck"
+
+          if (!(Test-Path $exe)) {
             throw "EXE file was not created."
           }
 
-          if (!(Test-Path "$env:GITHUB_WORKSPACE\build\LegendsOfTheFallenKingdom.pck")) {
+          if (!(Test-Path $pck)) {
             throw "PCK file was not created."
           }
 
-      - name: Create ZIP archive
+          Write-Host "EXE and PCK files verified."
+
+      - name: Package Windows build
         shell: pwsh
         run: |
           Compress-Archive `
@@ -142,3 +182,14 @@ jobs:
           path: LegendsOfTheFallenKingdom-Demo-Windows.zip
           if-no-files-found: error
           retention-days: 30
+
+      - name: Upload diagnostic logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Godot-Build-Logs
+          path: |
+            godot-import.log
+            godot-export.log
+          if-no-files-found: ignore
+          retention-days: 7
